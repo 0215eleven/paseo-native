@@ -1,0 +1,45 @@
+name: Build iPhone IPA (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+permissions:
+  contents: read
+concurrency:
+  group: build-ios-unsigned
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          printf '%s\n' 'PASEO_IOS_ENTITLEMENTS = App/Paseo-iOS-Free.entitlements' > Config/Local.xcconfig
+          xcodegen generate
+      - name: Build iOS app without signing
+        run: |
+          xcodebuild -project Paseo.xcodeproj -scheme Paseo -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Paseo.app"
+          test -f "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/stage/Payload"
+          ditto "$app" "$RUNNER_TEMP/stage/Payload/Paseo.app"
+          cd "$RUNNER_TEMP/stage"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Paseo-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Paseo-unsigned.ipa"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Paseo-iOS-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/Paseo-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

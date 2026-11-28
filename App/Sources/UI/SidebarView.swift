@@ -54,7 +54,7 @@ struct SidebarView: View {
         Text(AppBuild.isDevelopment ? "Paseo Native DEV" : "Paseo Native").font(.system(size: size, weight: .bold)).lineLimit(1)
     }
 
-    var body: some View {
+    @ViewBuilder private var sidebarList: some View {
         @Bindable var model = model
         let groups = model.groups
         #if DEBUG
@@ -83,7 +83,7 @@ struct SidebarView: View {
                 // 工作区子会话索引同理：整个侧栏算一次，每行查表
                 let kids = model.sidebarSessionIndex()
                 let unread = model.sidebarUnreadIndex()
-                let shortcuts = commandHeld ? Dictionary(groups.flatMap { $0.rows }.prefix(9).enumerated().map {
+                let shortcuts: [AgentRef: Int] = commandHeld ? Dictionary(groups.flatMap { $0.rows }.prefix(9).enumerated().map {
                     (AgentRef(serverId: $0.element.serverId, agentId: $0.element.agent.id), $0.offset + 1)
                 }, uniquingKeysWith: { first, _ in first }) : [:]
                 ForEach(groups) { group in
@@ -103,6 +103,11 @@ struct SidebarView: View {
                 Color.clear.frame(height: 96)
             }
         }
+    }
+
+    private var sidebarWithToolbar: some View {
+        let groups = model.groups
+        return sidebarList
         .onChange(of: groups.map { [$0.id] + $0.rows.map { AppModel.rowKey(serverId: $0.serverId, agent: $0.agent) } }, initial: true) { _, _ in
             model.rememberManualOrder(groups)
         }
@@ -149,8 +154,18 @@ struct SidebarView: View {
             #endif
         }
         #endif
+    }
+
+    private var isRenamingAgent: Binding<Bool> {
+        Binding(get: { renamingAgent != nil }, set: { shown in
+            if !shown { renamingAgent = nil }
+        })
+    }
+
+    private var sidebarWithSessionDialogs: some View {
+        sidebarWithToolbar
         .workspaceDialogs(renaming: $renamingWorkspace, archiving: $archivingWorkspace, labeling: $labelingWorkspace)
-        .alert("重命名会话", isPresented: Binding(get: { renamingAgent != nil }, set: { if !$0 { renamingAgent = nil } })) {
+        .alert("重命名会话", isPresented: isRenamingAgent) {
             TextField("名字", text: $newName)
             Button("取消", role: .cancel) {}
             Button("保存") {
@@ -167,6 +182,10 @@ struct SidebarView: View {
             Text(archivingAgent.flatMap { model.agent($0) }?.status == .running ? "它还在运行，归档会停止它。" : "归档后可以在会话历史里找回。")
         }
         .sheet(item: $editingProject) { t in ProjectEditSheet(host: t.host, project: t.project) }
+    }
+
+    var body: some View {
+        sidebarWithSessionDialogs
         .alert("新建会话失败", isPresented: Binding(get: { sessionError != nil }, set: { if !$0 { sessionError = nil } })) {
             Button("好") {}
         } message: { Text(sessionError ?? "") }
